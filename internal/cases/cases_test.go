@@ -213,14 +213,17 @@ func TestFindAcceptsANameASuffixedNameOrAPath(t *testing.T) {
 	}
 }
 
-// The two fixtures the repository actually ships have to parse, or the whole flywheel is broken
-// before anyone adds a third.
+// Verify the shipped case statuses and the default sweep.
 func TestTheRepositorysOwnCasesParse(t *testing.T) {
 	all, err := (Registry{Shipped: "../../scenarios"}).List()
 	if err != nil {
 		t.Fatalf("the shipped fixtures do not parse: %v", err)
 	}
-	want := map[string]Status{"example.case": StatusExample, "fuzz_seed43_idx11.case": StatusPending}
+	want := map[string]Status{
+		"example.case":                    StatusExample,
+		"fuzz_seed43_idx11.case":          StatusPending,
+		"web3-getlogs-genesis-range.case": StatusActive,
+	}
 	if len(all) != len(want) {
 		t.Fatalf("found %d cases, want %d", len(all), len(want))
 	}
@@ -229,10 +232,7 @@ func TestTheRepositorysOwnCasesParse(t *testing.T) {
 			t.Errorf("%s has status %q, want %q", c.Name, c.Status, w)
 		}
 	}
-	// Neither shipped fixture is swept today: one is a format example and the other tracks an
-	// unfixed defect. A gate round that swept either would be red for reasons that are not the
-	// chain's fault.
-	if n := len(Sweep(all)); n != 0 {
-		t.Errorf("%d shipped cases would be swept, want 0", n)
+	if sweep := Sweep(all); len(sweep) != 1 || sweep[0].Name != "web3-getlogs-genesis-range.case" {
+		t.Errorf("shipped sweep = %v, want only web3-getlogs-genesis-range.case", sweep)
 	}
 }

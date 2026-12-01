@@ -12,7 +12,7 @@ SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; source "$SD/assert.sh"
 REPO="$SD/.."
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"; kill %1 2>/dev/null || true' EXIT
+trap 'rm -rf "$WORK"' EXIT
 
 # A hermetic engine: real run_case.sh + event_lib.sh + oracle_lib.sh, stubs for everything that
 # needs a chain. The verdict logic under test is the real one.
@@ -27,34 +27,40 @@ cat > "$ENG/apply_profile.sh" <<'STUB'
 #!/usr/bin/env bash
 out=""
 while [[ $# -gt 0 ]]; do [[ "$1" == "-o" ]] && out="$2"; shift; done
-mkdir -p "$out/127.0.0.1/node0"
-printf '[web3_rpc]\n    enable=true\n    listen_ip=127.0.0.1\n    listen_port=8545\n' \
-    > "$out/127.0.0.1/node0/config.ini"
+for index in 0 1; do
+    mkdir -p "$out/127.0.0.1/node$index"
+    printf '[web3_rpc]\n    enable=true\n    listen_ip=127.0.0.1\n    listen_port=%d\n' \
+        "$((8545 + index))" > "$out/127.0.0.1/node$index/config.ini"
+done
 exit 0
 STUB
-# Oracles that never trip: this test is about the verdict, not about detection.
+# Supply a fixed block height and passing health checks for the case-result path.
+cat > "$ENG/curl" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' '{"result":"0x0"}'
+STUB
+cat > "$ENG/pgrep" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$$"
+STUB
+export PATH="$ENG:$PATH"
 for o in oracle_crash.sh oracle_liveness.sh oracle_stateroot.sh; do
     printf '#!/usr/bin/env bash\nexit 0\n' > "$ENG/$o"
 done
-chmod +x "$ENG"/*.sh
+chmod +x "$ENG"/*.sh "$ENG/curl" "$ENG/pgrep"
 
 OUT="$WORK/cluster"
 mkdir -p "$OUT/127.0.0.1"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$OUT/127.0.0.1/stop_all.sh"
 chmod +x "$OUT/127.0.0.1/stop_all.sh"
 
-# run_case.sh refuses to proceed without live node PIDs under NODE_DIR. Give it one real process
-# whose argv contains that path -- pgrep -f matches the full command line.
-bash -c "exec -a '$OUT/127.0.0.1/node0/fisco-bcos' sleep 60" &
-sleep 0.3
-
 # expect_oracle=pass with an input that FAILS -> case_verdict says FAIL. No oracle trips, so the
 # only thing being judged is how a failed verdict is reported.
-cat > "$WORK/failing.case" <<CASE
+cat > "$WORK/failing.case" <<'CASE'
 [case]
 status = active
 profile = default-latest
-input = exit 7
+input = test "$WEB3_RPC_URL" = http://127.0.0.1:8545 || exit 8; exit 7
 expect_oracle = pass
 CASE
 
@@ -72,6 +78,10 @@ assert_contains "$ev" '"outcome":"gate_fail"' \
     "a failing case is gate_fail (10, the chain failed), not engine_error (40, fbt is broken)"
 assert_not_contains "$ev" '"outcome":"engine_error"' \
     "...and never reports the HOST as broken for a fixture that did its job"
+assert_contains "$(cat "$OUT/failures.jsonl")" '"oracle":"case-result"' \
+    "an unexpected command result produces a local defect with healthy nodes"
+assert_contains "$(cat "$OUT/failures.jsonl")" 'input exited 7' \
+    "the command inherits node0's Web3 URL"
 
 # ---- a trip is recorded to the same sink gate.sh writes ----
 # A replay that reproduced a real crash used to leave no record anywhere but the terminal: only
@@ -81,14 +91,14 @@ printf '#!/usr/bin/env bash\nexit 1\n' > "$ENG/oracle_crash.sh"   # trip it
 chmod +x "$ENG/oracle_crash.sh"
 OUT2="$WORK/cluster2"; mkdir -p "$OUT2/127.0.0.1"
 cp "$OUT/127.0.0.1/stop_all.sh" "$OUT2/127.0.0.1/"
-bash -c "exec -a '$OUT2/127.0.0.1/node0/fisco-bcos' sleep 60" &
-sleep 0.3
 FBT_ENGINE_SCRIPTS="$ENG" FBT_PROFILE_DIR="$WORK/profiles" RG_ONCE_WAIT_SEC=1 \
     bash "$ENG/run_case.sh" "$WORK/failing.case" -o "$OUT2" 3>/dev/null >/dev/null 2>&1 || true
 assert_eq "0" "$([[ -f "$OUT2/failures.jsonl" ]] && echo 0 || echo 1)" \
     "an oracle trip during a replay lands in failures.jsonl"
 assert_contains "$(cat "$OUT2/failures.jsonl" 2>/dev/null || echo)" '"scenario":"case:failing.case"' \
     "...attributed to the case that produced it, not to a scenario"
+assert_not_contains "$(cat "$OUT2/failures.jsonl")" '"oracle":"case-result"' \
+    "an oracle trip does not add a second defect for the same failed case"
 
 # restore the non-tripping oracle for the checks below
 printf '#!/usr/bin/env bash\nexit 0\n' > "$ENG/oracle_crash.sh"

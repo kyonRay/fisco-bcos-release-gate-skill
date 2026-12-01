@@ -247,6 +247,7 @@ RPC_URL="$(_primary_web3_url "$NODE_DIR")" || {
     echo "ERROR: run_case: could not derive the primary Web3 RPC URL from $NODE_DIR/node0/config.ini" >&2
     exit 1
 }
+export WEB3_RPC_URL="$RPC_URL"
 
 # PID discovery mirrors gate.sh's own (see scripts/gate.sh's discovery block for the documented
 # assumption about cluster_up.sh's process-launch layout this relies on).
@@ -349,6 +350,9 @@ if case_verdict "$CASE_EXPECT_ORACLE" "$input_rc" "$crash_tripped" "$liveness_tr
     event_set_outcome pass
     echo "CASE: PASS ($CASE_PATH)"
 else
+    if (( ! crash_tripped && ! liveness_tripped && ! stateroot_tripped )); then
+        _case_record case-result "expected $CASE_EXPECT_ORACLE, input exited $input_rc for $(basename "$CASE_PATH")"
+    fi
     emit_event case_replayed file "$(basename "$CASE_PATH")" result "fail"
     event_set_outcome gate_fail
     echo "CASE: FAIL ($CASE_PATH — expect_oracle=$CASE_EXPECT_ORACLE input_rc=$input_rc crash_tripped=$crash_tripped liveness_tripped=$liveness_tripped stateroot_tripped=$stateroot_tripped)"

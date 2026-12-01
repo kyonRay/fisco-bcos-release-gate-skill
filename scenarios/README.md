@@ -12,9 +12,7 @@ replayed deterministically by `scripts/run_case.sh`. It is **not**
   fixtures, each capturing a single specific input against a single specific profile.
 
 `gate.sh` does not currently read this directory (its scenario-sourcing loop only globs
-`scripts/scenarios/*.sh`); replaying a `.case` today means invoking `run_case.sh` directly. See
-"The flywheel" below for how a fixture gets here and how it is meant to be swept into gate
-rounds later.
+`scripts/scenarios/*.sh`). The FBT CLI sweeps active cases separately from those families.
 
 ## The `.case` format
 
@@ -60,9 +58,9 @@ expect_oracle = pass
   otherwise validate or sandbox it.
 
   **Write the RPC endpoint as `$BCOS_RPC_URL` / `$WEB3_RPC_URL`, never as a literal
-  `http://127.0.0.1:20200`.** `bash -c` inherits the engine's environment, and the host exports
-  both from the resolved configuration, so a fixture written that way replays on whatever ports
-  the cluster actually got. A hardcoded URL replays against whatever happens to be listening on
+  `http://127.0.0.1:20200`.** The case runner exports `WEB3_RPC_URL` from node0's final
+  configuration. `BCOS_RPC_URL` comes from the CLI host. A hardcoded URL replays
+  against whatever happens to be listening on
   the default port — which, on a machine already running a chain, is a different chain that
   answers.
 - `expect_oracle` — one of `pass` or `reject`. This is a release gate whose job is "confirm no
@@ -92,9 +90,13 @@ the misspelled one that was actually typed.
 ## Running a case
 
 ```bash
+fbt gate run -p default-latest --cases web3-getlogs-genesis-range
 scripts/run_case.sh scenarios/example.case            # real run — needs a live chain
 scripts/run_case.sh --dry-run scenarios/example.case   # print profile/input/expect_oracle, no chain
 ```
+
+The genesis log case requires `curl` and `jq`. A case whose command exits unexpectedly
+while all three health checks pass is recorded as `case-result` in `failures.jsonl`.
 
 ## The flywheel
 
@@ -116,12 +118,9 @@ ever comes back, the case starts reporting `CASE: FAIL` on its own.
    behavior up front, and is re-marked `active` once the fix actually lands.
 3. **Drop it in `scenarios/`.** The file lives here permanently — it is the durable record of a
    once-broken (or still-broken-but-tracked) input.
-4. **The gate re-runs it every round.** Every `active` fixture accumulated here is meant to be
-   swept by future gate rounds (today: run each with `run_case.sh` directly; wiring a `.case`
-   sweep into `gate.sh` itself is a natural next step, not yet done, and `status` is what that
-   sweep will filter on — `active` runs and must pass, `pending` is reported but not swept,
-   `example` is never swept), so a regression that was fixed once cannot silently come back — it
-   resurfaces as a failing case instead of being re-discovered from scratch.
+4. **The CLI runs active cases in the gate sweep.** A default `fbt gate run` runs each
+   `active` case through `run_case.sh`. The gate plan shows `pending` and `example` cases as
+   skipped. Use `--cases` to select an active case by name.
 
 ## `example.case`
 

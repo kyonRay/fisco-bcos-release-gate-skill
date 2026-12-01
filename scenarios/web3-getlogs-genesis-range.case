@@ -1,0 +1,7 @@
+# FISCO-BCOS #5774 made address and topics optional for a standard Web3 filter.
+# A fresh chain has no genesis logs. Check the JSON-RPC reply body and HTTP status.
+[case]
+status = active
+profile = default-latest
+input = set -o pipefail; curl -fsS -m 10 -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"eth_getLogs","params":[{"fromBlock":"0x0","toBlock":"0x0"}]}' "$WEB3_RPC_URL" | jq -e 'if .jsonrpc == "2.0" and .id == 1 and .result == [] then .result else error(tostring) end'
+expect_oracle = pass
